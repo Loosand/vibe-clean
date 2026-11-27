@@ -1,0 +1,41 @@
+{
+  "name": "vibeclean",
+  "version": "1.3.0",
+  "description": "简单、克制的 AI 编程垃圾清理与 Skills / MCP 管家（支持 Otty/Ghostty/Kitty/iTerm2 原生高清 PNG 图标，默认移入废纸篓可撤销）。",
+  "type": "module",
+  "bin": {
+    "vibeclean": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "assets",
+    "skills",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc && chmod +x dist/cli.js",
+    "dev": "tsc && node dist/cli.js",
+    "scan": "tsc && node dist/cli.js --dry-run",
+    "typecheck": "tsc --noEmit"
+  },
+  "keywords": [
+    "ai",
+    "cli",
+    "cleanup",
+    "mcp",
+    "skills",
+    "claude",
+    "codex",
+    "cursor",
+    "vibecoding",
+    "npkill"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.2"
+  }
+}

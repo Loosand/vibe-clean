@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.DS_Store
+*.log
+desktop/target/
+desktop/*.app/
+desktop/*.iconset/
+.env
+.env.*

@@ -1,0 +1,52 @@
+[package]
+name = "vibeclean-desktop"
+version = "0.1.0"
+edition = "2024"
+description = "vibeclean native macOS desktop app powered by Rust CPUI (winc-render)"
+
+[dependencies]
+winc-render = { path = "../../winc/crates/winc-render" }
+winc-preview = { path = "../../winc/crates/winc-preview" }
+winc-typeset = { path = "../../winc/crates/winc-typeset" }
+winc-syntax = { path = "../../winc/crates/winc-syntax" }
+winit = "0.30"
+png = "0.18"
+serde_json = "1"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+[profile.dev.package.winc-render]
+opt-level = 2
+
+[profile.dev.package.winc-typeset]
+opt-level = 2
+
+[profile.release]
+opt-level = 2
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"
+
+[profile.release.package."*"]
+opt-level = "s"
+
+[profile.release.package.winc-render]
+opt-level = 2
+
+[profile.release.package.winc-typeset]
+opt-level = 2
+
+[profile.release.package.png]
+opt-level = 2
+
+[profile.release.package.fdeflate]
+opt-level = 2
+
+[profile.release.package.memchr]
+opt-level = 2
