@@ -1534,6 +1534,206 @@ fn render_preview_if_requested() -> bool {
     true
 }
 
+fn showcase_dev_bytes(id: &str) -> u64 {
+    match id {
+        "dev-xcode" => 6_442_450_944,     // 6.0 GB
+        "dev-pnpm" => 4_509_715_660,      // 4.2 GB
+        "dev-bun" => 3_113_851_289,       // 2.9 GB
+        "dev-npm" => 1_932_735_283,       // 1.8 GB
+        "dev-homebrew" => 1_395_864_371,  // 1.3 GB
+        "dev-browser" => 1_181_116_006,   // 1.1 GB
+        "dev-go" => 981_467_136,          // 936 MB
+        "dev-python" => 602_931_200,      // 575 MB
+        "dev-rust" => 429_916_160,        // 410 MB
+        "dev-yarn" => 268_435_456,        // 256 MB
+        _ => 191_889_408,                 // 183 MB
+    }
+}
+
+fn showcase_ai_bytes(id: &str) -> u64 {
+    match id {
+        "cursor" => 1_932_735_283,
+        "antigravity" => 880_803_840,
+        "claude" => 650_117_120,
+        "windsurf" => 566_231_040,
+        "codex" => 325_058_560,
+        "opencode" => 188_743_680,
+        _ => 125_829_120,
+    }
+}
+
+fn render_showcase_if_requested() -> bool {
+    let args: Vec<String> = std::env::args().collect();
+    let Some(pos) = args.iter().position(|a| a == "--showcase") else {
+        return false;
+    };
+    let out_dir = args.get(pos + 1).map(String::as_str).unwrap_or("/tmp");
+    let _ = std::fs::create_dir_all(out_dir);
+
+    let mut report = run_fast_scan();
+    for g in &mut report.dev_caches {
+        g.total_bytes = showcase_dev_bytes(&g.id);
+        g.size_pending = false;
+    }
+    report
+        .dev_caches
+        .sort_by(|a, b| b.total_bytes.cmp(&a.total_bytes));
+    for g in &mut report.ai_caches {
+        g.total_bytes = showcase_ai_bytes(&g.id);
+        g.size_pending = false;
+    }
+    report
+        .ai_caches
+        .sort_by(|a, b| b.total_bytes.cmp(&a.total_bytes));
+    for (idx, c) in report.clients.iter_mut().enumerate() {
+        c.total_bytes = match idx {
+            0 => 1_503_238_553,
+            1 => 922_746_880,
+            2 => 641_728_512,
+            3 => 419_430_400,
+            _ => 214_958_080,
+        };
+        c.size_pending = false;
+    }
+    sort_clients(&mut report.clients);
+    report.sizes_ready = true;
+    report.recompute_totals();
+
+    let mut icons = IconAtlas::new();
+
+    // Light renderer (2240x1440 Retina)
+    let light_theme = Theme::for_mode(false);
+    let mut light_renderer =
+        Renderer::offscreen(1120.0, 720.0, 2.0, light_theme.canvas, None, None)
+            .expect("offscreen light");
+    let mut state = AppState::new(false);
+    state.apply_fresh_report(report.clone());
+
+    let shared_harness = report
+        .skill_containers
+        .iter()
+        .filter(|c| c.kind == crate::model::ContainerKind::Harness)
+        .max_by_key(|c| c.skills.len())
+        .map(|c| c.id.clone());
+
+    // 0. Level-1 Skills Overview (Global Harnesses + Project Directories)
+    state.page = Page::Skills;
+    state.selected_container_id = None;
+    state.page_scroll_y = 0.0;
+    light_renderer.draw(|frame| {
+        let _ = render_app(frame, &mut state, &mut icons);
+    });
+    if let Some(img) = light_renderer.image() {
+        save_argb_png(
+            &format!("{out_dir}/raw-overview.png"),
+            img.width,
+            img.height,
+            &img.pixels,
+        );
+    }
+
+    // 1. Hero Home: Skills Studio (Container opened + rich skill Reader)
+    state.page = Page::Skills;
+    if let Some(cid) = shared_harness {
+        state.open_container(cid);
+    }
+    if let Some(c) = state.selected_container().cloned() {
+        if let Some(s) = c
+            .skills
+            .iter()
+            .find(|s| s.name == "react-best-practices")
+            .or_else(|| c.skills.first())
+        {
+            state.selected_skill_name = Some(s.name.clone());
+            state.selected_skill_dir = Some(s.dir.clone());
+        }
+    }
+    state.refresh_selected_skill_content();
+    state.detail_tab = DetailTab::Read;
+    state.detail_scroll_y = 0.0;
+    light_renderer.draw(|frame| {
+        let _ = render_app(frame, &mut state, &mut icons);
+    });
+    if let Some(img) = light_renderer.image() {
+        save_argb_png(&format!("{out_dir}/raw-home.png"), img.width, img.height, &img.pixels);
+    }
+
+    // 2. Skills Sync & Convergence matrix
+    state.detail_tab = DetailTab::Sync;
+    state.detail_scroll_y = 0.0;
+    light_renderer.draw(|frame| {
+        let _ = render_app(frame, &mut state, &mut icons);
+    });
+    if let Some(img) = light_renderer.image() {
+        save_argb_png(
+            &format!("{out_dir}/raw-skills-sync.png"),
+            img.width,
+            img.height,
+            &img.pixels,
+        );
+    }
+
+    // 3. Diagnostics / Drift Radar
+    state.page = Page::Guide;
+    state.page_scroll_y = 0.0;
+    light_renderer.draw(|frame| {
+        let _ = render_app(frame, &mut state, &mut icons);
+    });
+    if let Some(img) = light_renderer.image() {
+        save_argb_png(
+            &format!("{out_dir}/raw-diagnostics.png"),
+            img.width,
+            img.height,
+            &img.pixels,
+        );
+    }
+
+    // 4. Space Maintenance (Dev Cache with official brand icons + active selection)
+    state.page = Page::Maintenance;
+    state.maint_tab = MaintenanceTab::DevCache;
+    state.page_scroll_y = 0.0;
+    state.selected_dev_caches.insert("dev-pnpm".to_string());
+    state.selected_dev_caches.insert("dev-bun".to_string());
+    light_renderer.draw(|frame| {
+        let _ = render_app(frame, &mut state, &mut icons);
+    });
+    if let Some(img) = light_renderer.image() {
+        save_argb_png(&format!("{out_dir}/raw-space.png"), img.width, img.height, &img.pixels);
+    }
+
+    // 5. Dark Mode MCP Hub
+    let dark_theme = Theme::for_mode(true);
+    let mut dark_renderer =
+        Renderer::offscreen(1120.0, 720.0, 2.0, dark_theme.canvas, None, None)
+            .expect("offscreen dark");
+    let mut dark_state = AppState::new(true);
+    dark_state.apply_fresh_report(report);
+    dark_state.page = Page::Mcp;
+    dark_state.selected_mcp_name = dark_state
+        .report
+        .as_ref()
+        .and_then(|r| {
+            r.mcp_families
+                .iter()
+                .find(|m| m.server_name == "postgres" || m.has_drift)
+                .or_else(|| r.mcp_families.first())
+                .map(|m| m.server_name.clone())
+        });
+    dark_renderer.draw(|frame| {
+        let _ = render_app(frame, &mut dark_state, &mut icons);
+    });
+    if let Some(img) = dark_renderer.image() {
+        save_argb_png(
+            &format!("{out_dir}/raw-mcp-dark.png"),
+            img.width,
+            img.height,
+            &img.pixels,
+        );
+    }
+
+    true
+}
+
 fn run_bench_if_requested() -> bool {
     if !std::env::args().any(|a| a == "--bench") {
         return false;
@@ -1593,7 +1793,7 @@ fn run_bench_if_requested() -> bool {
 
 fn main() {
     set_cjk_language(Some("zh-cn"));
-    if run_bench_if_requested() || render_preview_if_requested() {
+    if run_bench_if_requested() || render_preview_if_requested() || render_showcase_if_requested() {
         return;
     }
     let event_loop = EventLoop::<AppEvent>::with_user_event()

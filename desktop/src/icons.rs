@@ -28,7 +28,6 @@ impl IconAtlas {
             }
         }
         candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../assets/icons"));
-        candidates.push(PathBuf::from("/Volumes/ssd/vibeclean/assets/icons"));
 
         let assets_dir = candidates
             .into_iter()

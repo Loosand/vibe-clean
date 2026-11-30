@@ -307,3 +307,28 @@ pub fn shorten_home(p: &std::path::Path) -> String {
     }
     p.to_string_lossy().to_string()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_bytes_units() {
+        assert_eq!(format_bytes(0), "0 B");
+        assert_eq!(format_bytes(512), "512 B");
+        assert_eq!(format_bytes(1024), "1.0 KB");
+        assert_eq!(format_bytes(15 * 1024 * 1024), "15.0 MB");
+        assert_eq!(format_bytes(250 * 1024 * 1024), "250 MB");
+        assert_eq!(format_bytes(2 * 1024 * 1024 * 1024), "2.0 GB");
+    }
+
+    #[test]
+    fn drift_status_true_drift_flags_only_global_drift() {
+        assert!(!DriftStatus::Unified.is_true_drift());
+        assert!(DriftStatus::Duplicate.is_true_drift());
+        assert!(DriftStatus::Diverged.is_true_drift());
+        assert!(!DriftStatus::ProjectLocalDup { same_content: true }.is_true_drift());
+        assert!(!DriftStatus::ProjectMulti { same_content: false }.is_true_drift());
+        assert!(!DriftStatus::Incomplete.is_true_drift());
+    }
+}

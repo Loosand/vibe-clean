@@ -151,6 +151,8 @@ pub fn remove_mcp(item: &McpItem) -> Result<String, String> {
             }
         }
         if removed {
+            let backup_path = PathBuf::from(format!("{}.vibeclean.bak", item.config_file.display()));
+            let _ = fs::copy(&item.config_file, &backup_path);
             fs::write(&item.config_file, format!("{}\n", out.join("\n").trim_end()))
                 .map_err(|e| format!("写入失败: {e}"))?;
             return Ok(format!("已从 {} 移除 {}", shorten_home(&item.config_file), item.server_name));
@@ -178,6 +180,8 @@ pub fn remove_mcp(item: &McpItem) -> Result<String, String> {
             }
         }
         if removed {
+            let backup_path = PathBuf::from(format!("{}.vibeclean.bak", item.config_file.display()));
+            let _ = fs::copy(&item.config_file, &backup_path);
             let pretty = serde_json::to_string_pretty(&val)
                 .map_err(|e| format!("序列化失败: {e}"))?;
             fs::write(&item.config_file, format!("{pretty}\n"))
@@ -191,4 +195,117 @@ pub fn remove_mcp(item: &McpItem) -> Result<String, String> {
     }
 
     Err("无法从该文件移除（可能包含非标准注释）".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::ScopeKind;
+
+    fn temp_test_dir(tag: &str) -> PathBuf {
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("vibeclean-test-{tag}-{ts}"));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn make_mcp_item(config_file: PathBuf, server_name: &str) -> McpItem {
+        McpItem {
+            id: format!("test-{server_name}"),
+            server_name: server_name.to_string(),
+            icon_id: "claude".to_string(),
+            harness_id: "claude".to_string(),
+            harness_name: "Claude".to_string(),
+            config_file,
+            disabled: false,
+            transport: "stdio".to_string(),
+            command_or_url: "npx test".to_string(),
+            scope: ScopeKind::Global,
+            project_name: None,
+            cleaned: false,
+        }
+    }
+
+    #[test]
+    fn remove_mcp_json_top_level_and_creates_backup() {
+        let dir = temp_test_dir("json-top");
+        let cfg = dir.join("claude.json");
+        let original = r#"{
+  "mcpServers": {
+    "target": { "command": "npx", "args": ["-y", "foo"] },
+    "keep": { "command": "uvx", "args": ["bar"] }
+  }
+}
+"#;
+        fs::write(&cfg, original).unwrap();
+
+        let res = remove_mcp(&make_mcp_item(cfg.clone(), "target"));
+        assert!(res.is_ok());
+
+        let updated = fs::read_to_string(&cfg).unwrap();
+        let val: serde_json::Value = serde_json::from_str(&updated).unwrap();
+        assert!(val["mcpServers"].get("target").is_none());
+        assert!(val["mcpServers"].get("keep").is_some());
+
+        let backup = PathBuf::from(format!("{}.vibeclean.bak", cfg.display()));
+        assert!(backup.exists());
+        assert_eq!(fs::read_to_string(&backup).unwrap(), original);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remove_mcp_json_nested_mcp_servers() {
+        let dir = temp_test_dir("json-nested");
+        let cfg = dir.join("settings.json");
+        fs::write(
+            &cfg,
+            r#"{"mcp":{"servers":{"target":{"url":"https://a.test"},"keep":{"url":"https://b.test"}}}}"#,
+        )
+        .unwrap();
+
+        let res = remove_mcp(&make_mcp_item(cfg.clone(), "target"));
+        assert!(res.is_ok());
+
+        let updated = fs::read_to_string(&cfg).unwrap();
+        let val: serde_json::Value = serde_json::from_str(&updated).unwrap();
+        assert!(val["mcp"]["servers"].get("target").is_none());
+        assert!(val["mcp"]["servers"].get("keep").is_some());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remove_mcp_toml_removes_table_and_subtables() {
+        let dir = temp_test_dir("toml");
+        let cfg = dir.join("config.toml");
+        fs::write(
+            &cfg,
+            "[mcp_servers.target]\ncommand = \"npx\"\n\n[mcp_servers.target.env]\nFOO = \"bar\"\n\n[mcp_servers.keep]\ncommand = \"uvx\"\n",
+        )
+        .unwrap();
+
+        let res = remove_mcp(&make_mcp_item(cfg.clone(), "target"));
+        assert!(res.is_ok());
+
+        let updated = fs::read_to_string(&cfg).unwrap();
+        assert!(!updated.contains("mcp_servers.target"));
+        assert!(!updated.contains("FOO = \"bar\""));
+        assert!(updated.contains("[mcp_servers.keep]"));
+        assert!(updated.contains("command = \"uvx\""));
+
+        let backup = PathBuf::from(format!("{}.vibeclean.bak", cfg.display()));
+        assert!(backup.exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn move_to_trash_nonexistent_is_ok() {
+        let missing = std::env::temp_dir().join("vibeclean-definitely-missing-path-123456");
+        assert!(move_to_trash(&missing).is_ok());
+    }
 }

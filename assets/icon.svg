@@ -1,0 +1,126 @@
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="1024"
+  height="1024"
+  viewBox="0 0 1024 1024"
+  fill="none"
+>
+  <title>vibeclean App Logo</title>
+
+  <defs>
+    <!-- 清透海蓝渐层底板 -->
+    <linearGradient
+      id="bgGrad"
+      x1="150" y1="60"
+      x2="860" y2="964"
+      gradientUnits="userSpaceOnUse"
+    >
+      <stop offset="0" stop-color="#22D3EE"/>
+      <stop offset="0.34" stop-color="#0EA5E9"/>
+      <stop offset="0.72" stop-color="#0284C7"/>
+      <stop offset="1" stop-color="#03589E"/>
+    </linearGradient>
+
+    <radialGradient
+      id="bgGlow"
+      cx="0" cy="0" r="1"
+      gradientUnits="userSpaceOnUse"
+      gradientTransform="translate(340 240) rotate(52) scale(560 640)"
+    >
+      <stop stop-color="#67E8F9" stop-opacity="0.30"/>
+      <stop offset="1" stop-color="#0284C7" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- 右侧上行折面（冰蓝微阴影层次） -->
+    <linearGradient
+      id="rightArmGrad"
+      x1="460" y1="680"
+      x2="680" y2="410"
+      gradientUnits="userSpaceOnUse"
+    >
+      <stop offset="0" stop-color="#87CBFA"/>
+      <stop offset="0.45" stop-color="#C2E3FD"/>
+      <stop offset="0.82" stop-color="#E8F5FF"/>
+      <stop offset="1" stop-color="#F7FBFF"/>
+    </linearGradient>
+
+    <!-- 折痕处柔和过渡阴影 -->
+    <linearGradient
+      id="creaseShadow"
+      x1="468" y1="650"
+      x2="565" y2="545"
+      gradientUnits="userSpaceOnUse"
+    >
+      <stop offset="0" stop-color="#3B93DF" stop-opacity="0.42"/>
+      <stop offset="1" stop-color="#87CBFA" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- 左侧主丝带（纯净高光白） -->
+    <linearGradient
+      id="leftArmGrad"
+      x1="280" y1="300"
+      x2="470" y2="750"
+      gradientUnits="userSpaceOnUse"
+    >
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="0.55" stop-color="#F8FCFF"/>
+      <stop offset="1" stop-color="#E2F2FE"/>
+    </linearGradient>
+
+    <!-- 洁净星芒 -->
+    <linearGradient
+      id="sparkleGrad"
+      x1="710" y1="260"
+      x2="800" y2="372"
+      gradientUnits="userSpaceOnUse"
+    >
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="0.5" stop-color="#F8FCFF"/>
+      <stop offset="1" stop-color="#DDF0FE"/>
+    </linearGradient>
+
+    <clipPath id="rightClip">
+      <path d="M 525.6 725.8 L 731.6 461.8 A 68.0 68.0 0 0 0 624.4 378.2 L 418.4 642.2 A 68.0 68.0 0 0 0 525.6 725.8 Z"/>
+    </clipPath>
+  </defs>
+
+  <!-- macOS 圆角矩形底板 -->
+  <rect
+    x="52"
+    y="52"
+    width="920"
+    height="920"
+    rx="222"
+    fill="url(#bgGrad)"
+  />
+  <rect
+    x="52"
+    y="52"
+    width="920"
+    height="920"
+    rx="222"
+    fill="url(#bgGlow)"
+  />
+  <rect
+    x="53"
+    y="53"
+    width="918"
+    height="918"
+    rx="221"
+    stroke="#FFFFFF"
+    stroke-opacity="0.22"
+    stroke-width="2"
+  />
+
+  <!-- 后侧折面（右臂） -->
+  <path d="M 525.6 725.8 L 731.6 461.8 A 68.0 68.0 0 0 0 624.4 378.2 L 418.4 642.2 A 68.0 68.0 0 0 0 525.6 725.8 Z" fill="url(#rightArmGrad)"/>
+  <g clip-path="url(#rightClip)">
+    <path d="M 525.6 725.8 L 731.6 461.8 A 68.0 68.0 0 0 0 624.4 378.2 L 418.4 642.2 A 68.0 68.0 0 0 0 525.6 725.8 Z" fill="url(#creaseShadow)"/>
+  </g>
+
+  <!-- 前侧主丝带（左臂 + 底部圆润折弯） -->
+  <path d="M 227.1 396.0 L 413.1 718.0 A 68.0 68.0 0 0 0 530.9 650.0 L 344.9 328.0 A 68.0 68.0 0 0 0 227.1 396.0 Z" fill="url(#leftArmGrad)"/>
+
+  <!-- 右上角洁净星芒 -->
+  <path d="M 744.0 258.0 Q 757.3 300.7 800.0 314.0 Q 757.3 327.3 744.0 370.0 Q 730.7 327.3 688.0 314.0 Q 730.7 300.7 744.0 258.0 Z" fill="url(#sparkleGrad)"/>
+</svg>

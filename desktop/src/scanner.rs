@@ -1069,23 +1069,25 @@ fn discover_project_dirs(home: &Path) -> (Vec<String>, Vec<(String, PathBuf)>) {
     }
 
     // External SSD / data volumes (skip Macintosh HD / installers)
-    if let Ok(vols) = fs::read_dir("/Volumes") {
-        for entry in vols.flatten() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            let lower = name.to_lowercase();
-            if name.starts_with('.')
-                || lower.contains("macintosh")
-                || lower.contains("recovery")
-                || lower.contains("preboot")
-                || lower.contains("com.apple")
-            {
-                continue;
-            }
-            let p = entry.path();
-            if p.is_dir() {
-                // Skip tiny read-only DMG mounts by checking writeable / non-app-only
-                if fs::read_dir(&p).is_ok() {
-                    scan_containers.push(p);
+    if std::env::var_os("VIBECLEAN_SKIP_VOLUMES").is_none() {
+        if let Ok(vols) = fs::read_dir("/Volumes") {
+            for entry in vols.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                let lower = name.to_lowercase();
+                if name.starts_with('.')
+                    || lower.contains("macintosh")
+                    || lower.contains("recovery")
+                    || lower.contains("preboot")
+                    || lower.contains("com.apple")
+                {
+                    continue;
+                }
+                let p = entry.path();
+                if p.is_dir() {
+                    // Skip tiny read-only DMG mounts by checking writeable / non-app-only
+                    if fs::read_dir(&p).is_ok() {
+                        scan_containers.push(p);
+                    }
                 }
             }
         }

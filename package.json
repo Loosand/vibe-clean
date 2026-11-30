@@ -31,6 +31,15 @@
     "npkill"
   ],
   "license": "MIT",
+  "author": "Loosand",
+  "homepage": "https://github.com/Loosand/vibeclean#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Loosand/vibeclean.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Loosand/vibeclean/issues"
+  },
   "engines": {
     "node": ">=20.0.0"
   },
