@@ -41,6 +41,25 @@ pub enum MaintenanceTab {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PendingAction {
+    MaintenanceClean,
+    RemoveMcp(String),
+    ConvergeSkill(String),
+    ConvergeAllDuplicates,
+}
+
+#[derive(Debug, Clone)]
+pub struct ConfirmDialog {
+    pub title: String,
+    pub subtitle: String,
+    pub items: Vec<String>,
+    pub footer_note: String,
+    pub confirm_label: String,
+    pub is_danger: bool,
+    pub action: PendingAction,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HitAction {
     TitlebarDrag,
     Nav(Page),
@@ -93,8 +112,9 @@ pub enum HitAction {
     ToggleMaintItem(String),
     ToggleMaintSelectAll,
     RequestClean,
-    ConfirmClean,
-    CancelConfirm,
+    ConfirmDialog,
+    CancelDialog,
+    DialogNoop,
     Rescan,
     ToggleTheme,
     DismissToast,
@@ -161,7 +181,7 @@ pub struct AppState {
     pub selected_ai_caches: HashSet<String>,
     pub selected_dev_caches: HashSet<String>,
     pub selected_clients: HashSet<String>,
-    pub confirming_clean: bool,
+    pub confirm_dialog: Option<ConfirmDialog>,
 
     // Independent scroll positions for smooth multi-pane browsing
     pub master_scroll_y: f32,
@@ -221,7 +241,7 @@ impl AppState {
             selected_ai_caches: HashSet::new(),
             selected_dev_caches: HashSet::new(),
             selected_clients: HashSet::new(),
-            confirming_clean: false,
+            confirm_dialog: None,
             master_scroll_y: 0.0,
             master_max_scroll: 0.0,
             detail_scroll_y: 0.0,
@@ -245,7 +265,7 @@ impl AppState {
             .collect();
         self.selected_dev_caches.clear();
         self.selected_clients.clear();
-        self.confirming_clean = false;
+        self.confirm_dialog = None;
 
         // Preserve selected container if it still exists
         if let Some(cid) = &self.selected_container_id {
@@ -705,6 +725,12 @@ pub fn render_app(
             action: HitAction::DismissToast,
             clickable: true,
         });
+    }
+
+    // Centered native-style modal confirmation dialog for sensitive operations
+    if let Some(dialog) = state.confirm_dialog.clone() {
+        hits.clear();
+        draw_confirm_dialog(frame, &dialog, state.cursor, state.dark, theme, bounds, &mut hits);
     }
 
     hits
@@ -4326,60 +4352,226 @@ fn draw_maintenance_footer(
     );
 
     let btn_y = rect.y + 11.0;
-    if state.confirming_clean && sel_count > 0 {
-        let lbl = "确认移入废纸篓";
-        let cw = frame.measure(FontKind::Ui, 12.5, lbl) + 26.0;
-        let cr = Rect::new(rect.right() - PAD_X - cw, btn_y, cw, 30.0);
-        let cancel_r = Rect::new(cr.x - 60.0, btn_y, 52.0, 30.0);
-        draw_ghost_button(frame, cancel_r, "取消", state.cursor, theme, hits, HitAction::CancelConfirm);
-        frame.rounded(cr, theme.danger_fill, 7.0);
-        let lw = frame.measure(FontKind::Ui, 12.5, lbl);
-        frame.text(
-            FontKind::Ui,
-            12.5,
-            cr.x + (cr.w - lw) * 0.5,
-            center_baseline(frame, FontKind::Ui, 12.5, cr),
-            lbl,
-            Color::hex(0xFFFFFF),
-            cr,
-        );
+    let lbl = match state.maint_tab {
+        MaintenanceTab::Clients => "卸载客户端",
+        MaintenanceTab::AiCache | MaintenanceTab::DevCache => "移入废纸篓",
+    };
+    let bw = frame.measure(FontKind::Ui, 12.5, lbl) + 28.0;
+    let br = Rect::new(rect.right() - PAD_X - bw, btn_y, bw, 30.0);
+    let enabled = sel_count > 0 && !state.busy;
+    let fill = if !enabled {
+        theme.nav_active
+    } else if state.maint_tab == MaintenanceTab::Clients {
+        theme.danger_fill
+    } else {
+        theme.accent_fill
+    };
+    frame.rounded(br, fill, 7.0);
+    let lw = frame.measure(FontKind::Ui, 12.5, lbl);
+    frame.text(
+        FontKind::Ui,
+        12.5,
+        br.x + (br.w - lw) * 0.5,
+        center_baseline(frame, FontKind::Ui, 12.5, br),
+        lbl,
+        if enabled { Color::hex(0xFFFFFF) } else { theme.text_dim },
+        br,
+    );
+    if enabled {
         hits.push(HitRegion {
-            rect: cr,
-            action: HitAction::ConfirmClean,
+            rect: br,
+            action: HitAction::RequestClean,
             clickable: true,
         });
+    }
+}
+
+fn draw_confirm_dialog(
+    frame: &mut Frame<'_>,
+    dialog: &ConfirmDialog,
+    cursor: (f32, f32),
+    dark: bool,
+    theme: Theme,
+    bounds: Rect,
+    hits: &mut Vec<HitRegion>,
+) {
+    let scrim = Color::hex(0x000000).alpha(if dark { 0.56 } else { 0.34 });
+    frame.rect(bounds, scrim);
+    hits.push(HitRegion {
+        rect: bounds,
+        action: HitAction::CancelDialog,
+        clickable: false,
+    });
+
+    let card_w = 480.0_f32.min((bounds.w - 48.0).max(280.0));
+    let pad = 22.0;
+    let inner_w = card_w - pad * 2.0;
+
+    let sub_lines = wrap_text(frame, FontKind::Ui, 12.5, &dialog.subtitle, inner_w);
+    let max_items = 6usize;
+    let shown_count = dialog.items.len().min(max_items);
+    let has_more = dialog.items.len() > max_items;
+    let item_lines_count = shown_count + usize::from(has_more);
+    let list_h = if item_lines_count > 0 {
+        16.0 + item_lines_count as f32 * 20.0
     } else {
-        let lbl = "移入废纸篓";
-        let bw = frame.measure(FontKind::Ui, 12.5, lbl) + 28.0;
-        let br = Rect::new(rect.right() - PAD_X - bw, btn_y, bw, 30.0);
-        let enabled = sel_count > 0 && !state.busy;
-        frame.rounded(
-            br,
-            if enabled {
-                theme.accent_fill
-            } else {
-                theme.nav_active
-            },
-            7.0,
-        );
-        let lw = frame.measure(FontKind::Ui, 12.5, lbl);
+        0.0
+    };
+    let note_lines = if dialog.footer_note.is_empty() {
+        Vec::new()
+    } else {
+        wrap_text(frame, FontKind::Ui, 11.5, &dialog.footer_note, inner_w)
+    };
+
+    let card_h = 22.0
+        + 24.0
+        + 6.0
+        + sub_lines.len() as f32 * 18.0
+        + if list_h > 0.0 { 14.0 + list_h } else { 0.0 }
+        + if note_lines.is_empty() {
+            0.0
+        } else {
+            12.0 + note_lines.len() as f32 * 17.0
+        }
+        + 18.0
+        + 32.0
+        + 20.0;
+
+    let card = Rect::new(
+        bounds.x + (bounds.w - card_w) * 0.5,
+        bounds.y + (bounds.h - card_h) * 0.46,
+        card_w,
+        card_h,
+    );
+
+    frame.shadow(card, 12.0, 28.0, 10.0, Color::hex(0x000000).alpha(0.28), None);
+    frame.rounded(card, theme.group, 12.0);
+    frame.stroke(
+        &rounded_outline(card.x, card.y, card.w, card.h, 12.0),
+        1.0,
+        theme.group_edge,
+        bounds,
+    );
+    hits.push(HitRegion {
+        rect: card,
+        action: HitAction::DialogNoop,
+        clickable: false,
+    });
+
+    let mut y = card.y + 22.0;
+    frame.text(
+        FontKind::Ui,
+        15.5,
+        card.x + pad,
+        y + 15.0,
+        &dialog.title,
+        if dialog.is_danger {
+            theme.danger
+        } else {
+            theme.text
+        },
+        card,
+    );
+    y += 30.0;
+
+    for line in &sub_lines {
         frame.text(
             FontKind::Ui,
             12.5,
-            br.x + (br.w - lw) * 0.5,
-            center_baseline(frame, FontKind::Ui, 12.5, br),
-            lbl,
-            if enabled { Color::hex(0xFFFFFF) } else { theme.text_dim },
-            br,
+            card.x + pad,
+            y + 12.0,
+            line,
+            theme.text_muted,
+            card,
         );
-        if enabled {
-            hits.push(HitRegion {
-                rect: br,
-                action: HitAction::RequestClean,
-                clickable: true,
-            });
+        y += 18.0;
+    }
+
+    if list_h > 0.0 {
+        y += 14.0;
+        let list_rect = Rect::new(card.x + pad, y, inner_w, list_h);
+        frame.rounded(list_rect, theme.recessed, 8.0);
+        let mut ly = list_rect.y + 9.0;
+        for item in dialog.items.iter().take(max_items) {
+            let trimmed = truncate_text(frame, FontKind::Mono, 11.5, item, inner_w - 22.0);
+            frame.text(
+                FontKind::Mono,
+                11.5,
+                list_rect.x + 11.0,
+                ly + 12.0,
+                &trimmed,
+                theme.text,
+                list_rect,
+            );
+            ly += 20.0;
+        }
+        if has_more {
+            let more = format!("… 其余 {} 项", dialog.items.len() - max_items);
+            frame.text(
+                FontKind::Ui,
+                11.5,
+                list_rect.x + 11.0,
+                ly + 12.0,
+                &more,
+                theme.text_dim,
+                list_rect,
+            );
+        }
+        y += list_h;
+    }
+
+    if !note_lines.is_empty() {
+        y += 12.0;
+        for line in &note_lines {
+            frame.text(
+                FontKind::Ui,
+                11.5,
+                card.x + pad,
+                y + 11.0,
+                line,
+                theme.text_dim,
+                card,
+            );
+            y += 17.0;
         }
     }
+
+    let btn_y = card.bottom() - 20.0 - 32.0;
+    let cw = (frame.measure(FontKind::Ui, 12.5, &dialog.confirm_label) + 28.0).max(96.0);
+    let confirm_rect = Rect::new(card.right() - pad - cw, btn_y, cw, 32.0);
+    let cancel_rect = Rect::new(confirm_rect.x - 10.0 - 68.0, btn_y, 68.0, 32.0);
+
+    draw_ghost_button(
+        frame,
+        cancel_rect,
+        "取消",
+        cursor,
+        theme,
+        hits,
+        HitAction::CancelDialog,
+    );
+
+    let btn_fill = if dialog.is_danger {
+        theme.danger_fill
+    } else {
+        theme.accent_fill
+    };
+    frame.rounded(confirm_rect, btn_fill, 7.0);
+    let lw = frame.measure(FontKind::Ui, 12.5, &dialog.confirm_label);
+    frame.text(
+        FontKind::Ui,
+        12.5,
+        confirm_rect.x + (confirm_rect.w - lw) * 0.5,
+        center_baseline(frame, FontKind::Ui, 12.5, confirm_rect),
+        &dialog.confirm_label,
+        Color::hex(0xFFFFFF),
+        confirm_rect,
+    );
+    hits.push(HitRegion {
+        rect: confirm_rect,
+        action: HitAction::ConfirmDialog,
+        clickable: true,
+    });
 }
 
 // ============================================================================

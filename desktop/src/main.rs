@@ -24,7 +24,8 @@ use winit::platform::macos::WindowAttributesExtMacOS;
 
 use crate::icons::IconAtlas;
 use crate::model::{
-    DriftStatus, ScanReport, SkillVersion, SourceCandidate, UpdateCheckResult, format_bytes,
+    DriftStatus, ScanReport, ScopeKind, SkillVersion, SourceCandidate, UpdateCheckResult,
+    format_bytes, shorten_home,
 };
 use crate::provenance::{
     apply_upstream_update, bind_custom_origin, check_github_update, compute_simple_diff, open_url,
@@ -37,8 +38,8 @@ use crate::skills_ops::{
     save_skill_md, sync_mcp_to_client, toggle_harness_sync,
 };
 use crate::ui::{
-    AppState, DetailTab, HitAction, HitRegion, MaintenanceTab, Page, Theme, ToastMessage,
-    render_app,
+    AppState, ConfirmDialog, DetailTab, HitAction, HitRegion, MaintenanceTab, Page, PendingAction,
+    Theme, ToastMessage, render_app,
 };
 
 #[derive(Debug)]
@@ -127,7 +128,7 @@ impl VibecleanApp {
         self.scan_gen += 1;
         let scan_gen = self.scan_gen;
         self.state.scanning = true;
-        self.state.confirming_clean = false;
+        self.state.confirm_dialog = None;
         let proxy = self.proxy.clone();
         thread::spawn(move || {
             let report = run_fast_scan();
@@ -236,7 +237,7 @@ impl VibecleanApp {
                     self.state.page_scroll_y = 0.0;
                     self.state.master_scroll_y = 0.0;
                     self.state.detail_scroll_y = 0.0;
-                    self.state.confirming_clean = false;
+                    self.state.confirm_dialog = None;
                     self.request_redraw();
                 } else if page == Page::Skills && self.state.selected_container_id.is_some() {
                     // Clicking "Skills 库" again pops cleanly back to Level 1 Directory
@@ -518,25 +519,22 @@ impl VibecleanApp {
                 else {
                     return;
                 };
-                self.state.busy = true;
-                self.request_redraw();
-                let proxy = self.proxy.clone();
-                thread::spawn(move || match converge_family_to_agents(&fam) {
-                    Ok(msg) => {
-                        let _ = proxy.send_event(AppEvent::ActionDone {
-                            summary: msg,
-                            is_error: false,
-                            rescan: true,
-                        });
-                    }
-                    Err(e) => {
-                        let _ = proxy.send_event(AppEvent::ActionDone {
-                            summary: e,
-                            is_error: true,
-                            rescan: false,
-                        });
-                    }
+                let items: Vec<String> = fam
+                    .instances
+                    .iter()
+                    .filter(|i| i.scope == ScopeKind::Global && !i.is_symlink)
+                    .map(|i| format!("{} · {}", i.source_label, shorten_home(&i.dir)))
+                    .collect();
+                self.state.confirm_dialog = Some(ConfirmDialog {
+                    title: format!("收敛 {} 至 ~/.agents？", fam.name),
+                    subtitle: "将以下全局客户端的重复实体副本收敛为软链，统一由 ~/.agents/skills 管理：".to_string(),
+                    items,
+                    footer_note: "旧的重复目录将移入系统废纸篓，不会修改任何项目目录。".to_string(),
+                    confirm_label: "确认收敛".to_string(),
+                    is_danger: false,
+                    action: PendingAction::ConvergeSkill(skill_name),
                 });
+                self.request_redraw();
             }
             HitAction::LinkWithinProject {
                 skill_name,
@@ -630,36 +628,27 @@ impl VibecleanApp {
                 if dups.is_empty() {
                     return;
                 }
-                self.state.busy = true;
-                self.request_redraw();
-                let proxy = self.proxy.clone();
-                thread::spawn(move || {
-                    let mut ok_cnt = 0usize;
-                    let mut err_first = None;
-                    for fam in dups {
-                        match converge_family_to_agents(&fam) {
-                            Ok(_) => ok_cnt += 1,
-                            Err(e) => {
-                                if err_first.is_none() {
-                                    err_first = Some(e);
-                                }
-                            }
-                        }
-                    }
-                    let (summary, is_error) = if let Some(e) = err_first {
-                        (format!("已收敛 {ok_cnt} 个 Skill，部分失败：{e}"), true)
-                    } else {
-                        (
-                            format!("已批量收敛 {ok_cnt} 个重复 Skill 至 ~/.agents/skills（旧副本已移入废纸篓）"),
-                            false,
-                        )
-                    };
-                    let _ = proxy.send_event(AppEvent::ActionDone {
-                        summary,
-                        is_error,
-                        rescan: true,
-                    });
+                let items: Vec<String> = dups
+                    .iter()
+                    .map(|f| {
+                        let phys = f
+                            .instances
+                            .iter()
+                            .filter(|i| i.scope == ScopeKind::Global && !i.is_symlink)
+                            .count();
+                        format!("{} ({phys} 份全局副本)", f.name)
+                    })
+                    .collect();
+                self.state.confirm_dialog = Some(ConfirmDialog {
+                    title: format!("批量收敛 {} 个重复 Skill？", dups.len()),
+                    subtitle: "将以下全局内容一致的重复 Skill 统一收敛到 ~/.agents/skills 并保留软链：".to_string(),
+                    items,
+                    footer_note: "旧实体副本将移入系统废纸篓可还原，项目目录不受影响。".to_string(),
+                    confirm_label: "确认批量收敛".to_string(),
+                    is_danger: false,
+                    action: PendingAction::ConvergeAllDuplicates,
                 });
+                self.request_redraw();
             }
             HitAction::CreateSnapshot(skill_name) => {
                 self.state.refresh_selected_skill_content();
@@ -724,13 +713,19 @@ impl VibecleanApp {
                     .find(|m| m.id == id)
                     .cloned();
                 if let Some(m) = item {
-                    match cleaner::remove_mcp(&m) {
-                        Ok(msg) => {
-                            self.set_toast(msg, false);
-                            self.trigger_scan();
-                        }
-                        Err(e) => self.set_toast(e, true),
-                    }
+                    self.state.confirm_dialog = Some(ConfirmDialog {
+                        title: format!("移除 MCP 服务 {}？", m.server_name),
+                        subtitle: format!("将从 {} 的配置文件中删除该 MCP 条目：", m.harness_name),
+                        items: vec![
+                            shorten_home(&m.config_file),
+                            format!("{} · {}", m.transport, m.command_or_url),
+                        ],
+                        footer_note: "修改前会自动在同目录保存 .vibeclean.bak 备份文件。".to_string(),
+                        confirm_label: "确认移除".to_string(),
+                        is_danger: true,
+                        action: PendingAction::RemoveMcp(id),
+                    });
+                    self.request_redraw();
                 }
             }
             HitAction::SyncMcp {
@@ -775,11 +770,11 @@ impl VibecleanApp {
             HitAction::MaintenanceTab(tab) => {
                 self.state.maint_tab = tab;
                 self.state.page_scroll_y = 0.0;
-                self.state.confirming_clean = false;
+                self.state.confirm_dialog = None;
                 self.request_redraw();
             }
             HitAction::ToggleMaintItem(id) => {
-                self.state.confirming_clean = false;
+                self.state.confirm_dialog = None;
                 let set = match self.state.maint_tab {
                     MaintenanceTab::AiCache => &mut self.state.selected_ai_caches,
                     MaintenanceTab::DevCache => &mut self.state.selected_dev_caches,
@@ -795,18 +790,26 @@ impl VibecleanApp {
                 self.request_redraw();
             }
             HitAction::RequestClean => {
-                let (cnt, _, _) = self.state.maintenance_selection_summary();
-                if cnt > 0 && !self.state.busy {
-                    self.state.confirming_clean = true;
+                if let Some(dialog) = self.build_maintenance_confirm_dialog() {
+                    self.state.confirm_dialog = Some(dialog);
                     self.request_redraw();
                 }
             }
-            HitAction::CancelConfirm => {
-                self.state.confirming_clean = false;
+            HitAction::CancelDialog => {
+                self.state.confirm_dialog = None;
                 self.request_redraw();
             }
-            HitAction::ConfirmClean => {
-                self.execute_maintenance_clean();
+            HitAction::DialogNoop => {}
+            HitAction::ConfirmDialog => {
+                let Some(dialog) = self.state.confirm_dialog.take() else {
+                    return;
+                };
+                match dialog.action {
+                    PendingAction::MaintenanceClean => self.execute_maintenance_clean(),
+                    PendingAction::RemoveMcp(id) => self.execute_remove_mcp(&id),
+                    PendingAction::ConvergeSkill(name) => self.execute_converge_skill(&name),
+                    PendingAction::ConvergeAllDuplicates => self.execute_converge_all_duplicates(),
+                }
             }
             HitAction::Rescan => {
                 if !self.state.scanning && !self.state.busy {
@@ -860,11 +863,182 @@ impl VibecleanApp {
         }
     }
 
+    fn build_maintenance_confirm_dialog(&self) -> Option<ConfirmDialog> {
+        let report = self.state.report.as_ref()?;
+        let (cnt, _, total_bytes) = self.state.maintenance_selection_summary();
+        if cnt == 0 || self.state.busy {
+            return None;
+        }
+        let size_str = format_bytes(total_bytes);
+        match self.state.maint_tab {
+            MaintenanceTab::Clients => {
+                let mut selected_names = Vec::new();
+                let mut paths = Vec::new();
+                for c in report
+                    .clients
+                    .iter()
+                    .filter(|c| !c.cleaned && self.state.selected_clients.contains(&c.id))
+                {
+                    selected_names.push(c.name.clone());
+                    for p in &c.paths {
+                        paths.push(format!("{} · {}", c.name, shorten_home(&p.path)));
+                    }
+                }
+                Some(ConfirmDialog {
+                    title: format!("卸载 {} 个 AI 客户端？（共 {}）", selected_names.len(), size_str),
+                    subtitle: format!(
+                        "即将卸载 {}，以下应用本体、配置文件与本地数据路径将全部移入废纸篓：",
+                        selected_names.join("、")
+                    ),
+                    items: paths,
+                    footer_note: "包含登录态与本地对话/历史目录，均移入系统废纸篓，误删可从废纸篓还原。".to_string(),
+                    confirm_label: "确认卸载".to_string(),
+                    is_danger: true,
+                    action: PendingAction::MaintenanceClean,
+                })
+            }
+            MaintenanceTab::AiCache => {
+                let items: Vec<String> = report
+                    .ai_caches
+                    .iter()
+                    .filter(|g| !g.cleaned && self.state.selected_ai_caches.contains(&g.id))
+                    .map(|g| format!("{} · {}", g.title, format_bytes(g.total_bytes)))
+                    .collect();
+                Some(ConfirmDialog {
+                    title: format!("清理 {} 项 AI 缓存？（释放 {}）", items.len(), size_str),
+                    subtitle: "以下可重建的 AI 工具缓存与日志将移入系统废纸篓：".to_string(),
+                    items,
+                    footer_note: "仅清理安全缓存，不影响账号、Skills、MCP 配置或项目代码；随时可在废纸篓还原。".to_string(),
+                    confirm_label: "确认移入废纸篓".to_string(),
+                    is_danger: false,
+                    action: PendingAction::MaintenanceClean,
+                })
+            }
+            MaintenanceTab::DevCache => {
+                let items: Vec<String> = report
+                    .dev_caches
+                    .iter()
+                    .filter(|g| !g.cleaned && self.state.selected_dev_caches.contains(&g.id))
+                    .map(|g| format!("{} · {}", g.title, format_bytes(g.total_bytes)))
+                    .collect();
+                Some(ConfirmDialog {
+                    title: format!("清理 {} 项开发缓存？（释放 {}）", items.len(), size_str),
+                    subtitle: "以下包管理器或构建缓存将移入系统废纸篓：".to_string(),
+                    items,
+                    footer_note: "删后不影响已安装软件与源码，下次构建/安装时会自动重新下载或生成。".to_string(),
+                    confirm_label: "确认移入废纸篓".to_string(),
+                    is_danger: false,
+                    action: PendingAction::MaintenanceClean,
+                })
+            }
+        }
+    }
+
+    fn execute_remove_mcp(&mut self, id: &str) {
+        let Some(report) = &self.state.report else {
+            return;
+        };
+        let item = report
+            .mcps
+            .iter()
+            .chain(report.project_mcps.iter())
+            .find(|m| m.id == id)
+            .cloned();
+        if let Some(m) = item {
+            match cleaner::remove_mcp(&m) {
+                Ok(msg) => {
+                    self.set_toast(msg, false);
+                    self.trigger_scan();
+                }
+                Err(e) => self.set_toast(e, true),
+            }
+        }
+    }
+
+    fn execute_converge_skill(&mut self, skill_name: &str) {
+        let Some(fam) = self
+            .state
+            .report
+            .as_ref()
+            .and_then(|r| r.skill_families.iter().find(|f| f.name == skill_name))
+            .cloned()
+        else {
+            return;
+        };
+        self.state.busy = true;
+        self.request_redraw();
+        let proxy = self.proxy.clone();
+        thread::spawn(move || match converge_family_to_agents(&fam) {
+            Ok(msg) => {
+                let _ = proxy.send_event(AppEvent::ActionDone {
+                    summary: msg,
+                    is_error: false,
+                    rescan: true,
+                });
+            }
+            Err(e) => {
+                let _ = proxy.send_event(AppEvent::ActionDone {
+                    summary: e,
+                    is_error: true,
+                    rescan: false,
+                });
+            }
+        });
+    }
+
+    fn execute_converge_all_duplicates(&mut self) {
+        let dups: Vec<_> = self
+            .state
+            .report
+            .as_ref()
+            .map(|r| {
+                r.skill_families
+                    .iter()
+                    .filter(|f| f.status == DriftStatus::Duplicate)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        if dups.is_empty() {
+            return;
+        }
+        self.state.busy = true;
+        self.request_redraw();
+        let proxy = self.proxy.clone();
+        thread::spawn(move || {
+            let mut ok_cnt = 0usize;
+            let mut err_first = None;
+            for fam in dups {
+                match converge_family_to_agents(&fam) {
+                    Ok(_) => ok_cnt += 1,
+                    Err(e) => {
+                        if err_first.is_none() {
+                            err_first = Some(e);
+                        }
+                    }
+                }
+            }
+            let (summary, is_error) = if let Some(e) = err_first {
+                (format!("已收敛 {ok_cnt} 个 Skill，部分失败：{e}"), true)
+            } else {
+                (
+                    format!("已批量收敛 {ok_cnt} 个重复 Skill 至 ~/.agents/skills（旧副本已移入废纸篓）"),
+                    false,
+                )
+            };
+            let _ = proxy.send_event(AppEvent::ActionDone {
+                summary,
+                is_error,
+                rescan: true,
+            });
+        });
+    }
+
     fn execute_maintenance_clean(&mut self) {
         let Some(report) = self.state.report.clone() else {
             return;
         };
-        self.state.confirming_clean = false;
+        self.state.confirm_dialog = None;
         self.state.busy = true;
         self.state.toast = None;
         self.request_redraw();
@@ -1200,6 +1374,9 @@ impl ApplicationHandler<AppEvent> for VibecleanApp {
                 self.handle_click();
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                if self.state.confirm_dialog.is_some() {
+                    return;
+                }
                 let scale = self
                     .renderer
                     .as_ref()
@@ -1374,8 +1551,8 @@ impl ApplicationHandler<AppEvent> for VibecleanApp {
                 }
 
                 if let Key::Named(NamedKey::Escape) = event.logical_key {
-                    if self.state.confirming_clean {
-                        self.state.confirming_clean = false;
+                    if self.state.confirm_dialog.is_some() {
+                        self.state.confirm_dialog = None;
                         self.request_redraw();
                     } else if self.state.page == Page::Skills
                         && self.state.selected_container_id.is_some()
